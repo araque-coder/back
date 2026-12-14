@@ -1,0 +1,1467 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>NIVEL VERDE // BACKROOMS 360°</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Inter:wght@400;600;800&display=swap" rel="stylesheet">
+    <style>
+        * {
+            box-sizing: border-box;
+            user-select: none;
+            -webkit-user-select: none;
+            touch-action: none;
+        }
+
+        body, html {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: #040d06;
+            font-family: 'Share Tech Mono', monospace;
+            color: #4ade80;
+        }
+
+        #canvas-container {
+            position: fixed;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 1;
+        }
+
+        /* Efecto CRT / Líneas de escaneo sutiles */
+        .crt-overlay {
+            position: fixed;
+            inset: 0;
+            background: linear-gradient(
+                rgba(18, 16, 16, 0) 50%, 
+                rgba(0, 20, 5, 0.28) 50%
+            ), linear-gradient(
+                90deg,
+                rgba(255, 0, 0, 0.03),
+                rgba(0, 255, 0, 0.02),
+                rgba(0, 0, 255, 0.03)
+            );
+            background-size: 100% 3px, 6px 100%;
+            pointer-events: none;
+            z-index: 5;
+        }
+
+        /* Viñeta oscura en bordes */
+        .vignette {
+            position: fixed;
+            inset: 0;
+            box-shadow: inset 0 0 110px rgba(0, 0, 0, 0.9);
+            pointer-events: none;
+            z-index: 4;
+        }
+
+        /* Retícula central */
+        #reticle {
+            position: fixed;
+            top: 50%;
+            left: 50%;
+            width: 12px;
+            height: 12px;
+            transform: translate(-50%, -50%);
+            border: 2px solid rgba(74, 222, 128, 0.55);
+            border-radius: 50%;
+            pointer-events: none;
+            z-index: 10;
+            transition: all 0.18s ease;
+        }
+
+        #reticle.active {
+            width: 28px;
+            height: 28px;
+            border-color: #86efac;
+            background-color: rgba(74, 222, 128, 0.2);
+            box-shadow: 0 0 15px #4ade80;
+        }
+
+        #reticle::after {
+            content: '';
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            width: 3px;
+            height: 3px;
+            background: #86efac;
+            border-radius: 50%;
+            transform: translate(-50%, -50%);
+        }
+
+        /* Joystick Virtual para Móvil */
+        #joystick-zone {
+            position: fixed;
+            bottom: 24px;
+            left: 24px;
+            width: 125px;
+            height: 125px;
+            background: rgba(10, 35, 16, 0.45);
+            border: 2px solid rgba(74, 222, 128, 0.4);
+            border-radius: 50%;
+            z-index: 20;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            backdrop-filter: blur(4px);
+            box-shadow: 0 0 20px rgba(0, 0, 0, 0.6);
+        }
+
+        #joystick-knob {
+            width: 50px;
+            height: 50px;
+            background: radial-gradient(circle, rgba(74, 222, 128, 0.85) 0%, rgba(22, 101, 52, 0.9) 100%);
+            border: 2px solid #bbf7d0;
+            border-radius: 50%;
+            box-shadow: 0 0 12px rgba(74, 222, 128, 0.6);
+            transform: translate(0px, 0px);
+            transition: transform 0.05s linear;
+        }
+
+        /* Scrollbar personalizada para modal */
+        ::-webkit-scrollbar {
+            width: 6px;
+        }
+        ::-webkit-scrollbar-track {
+            background: #051408;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #22c55e;
+            border-radius: 3px;
+        }
+
+        @keyframes pulseGlow {
+            0%, 100% { text-shadow: 0 0 8px rgba(74, 222, 128, 0.6); }
+            50% { text-shadow: 0 0 18px rgba(134, 239, 172, 0.95); }
+        }
+        .glow-text {
+            animation: pulseGlow 3s infinite ease-in-out;
+        }
+    </style>
+</head>
+<body>
+
+    <!-- Contenedor WebGL -->
+    <div id="canvas-container"></div>
+    <div class="vignette"></div>
+    <div class="crt-overlay"></div>
+
+    <!-- Retícula Central -->
+    <div id="reticle"></div>
+
+    <!-- Aviso de Interacción Central -->
+    <div id="interact-prompt" class="hidden fixed top-[56%] left-1/2 -translate-x-1/2 z-20 pointer-events-none text-center">
+        <div class="bg-[#051a0a]/90 border border-green-400/80 px-4 py-1.5 rounded-lg shadow-[0_0_15px_rgba(74,222,128,0.4)] text-green-300 text-xs sm:text-sm tracking-wider uppercase">
+            [ CLIC O TOCAR PARA INSPECCIONAR ]
+        </div>
+    </div>
+
+    <!-- HUD Superior -->
+    <header id="hud" class="hidden fixed top-0 left-0 right-0 z-20 p-3 sm:p-4 flex flex-wrap items-start justify-between gap-2 pointer-events-none">
+        <!-- Panel izquierdo: Estado y Contador -->
+        <div class="bg-[#041408]/85 border border-green-500/40 rounded-xl p-3 backdrop-blur-md shadow-lg pointer-events-auto max-w-xs">
+            <div class="flex items-center gap-2">
+                <span class="w-2.5 h-2.5 rounded-full bg-green-400 animate-ping"></span>
+                <span class="text-xs sm:text-sm font-bold tracking-widest text-green-300">NIVEL 0-V // VERDE</span>
+            </div>
+            <div class="mt-1.5 text-sm sm:text-base text-green-400 font-semibold">
+                Anomalías: <span id="anomaly-counter" class="text-white font-bold">0 / 5</span>
+            </div>
+            <div id="coords-display" class="text-[11px] text-green-500/80 mt-0.5">
+                SECTOR: X:00 Z:00 | HUMEDAD: 94%
+            </div>
+        </div>
+
+        <!-- Panel derecho: Controles rápidos + Minimapa -->
+        <div class="flex items-start gap-2 sm:gap-3 pointer-events-auto">
+            <!-- Botones de utilidad -->
+            <div class="flex flex-col gap-2">
+                <button id="btn-audio" class="bg-[#041408]/90 hover:bg-green-950/90 active:scale-95 border border-green-500/50 text-green-300 px-3 py-2 rounded-xl text-xs sm:text-sm flex items-center gap-1.5 transition shadow-md cursor-pointer" title="Activar/Silenciar zumbido">
+                    <span id="audio-icon">🔊</span>
+                    <span class="hidden sm:inline" id="audio-label">Audio ON</span>
+                </button>
+
+                <button id="btn-gyro" class="bg-[#041408]/90 hover:bg-green-950/90 active:scale-95 border border-green-500/50 text-green-300 px-3 py-2 rounded-xl text-xs sm:text-sm flex items-center gap-1.5 transition shadow-md cursor-pointer" title="Activar Giroscopio 360° en móvil">
+                    <span>📱</span>
+                    <span id="gyro-label">Giroscopio: OFF</span>
+                </button>
+
+                <button id="btn-toggle-joy" class="bg-[#041408]/90 hover:bg-green-950/90 active:scale-95 border border-green-500/50 text-green-300 px-3 py-2 rounded-xl text-xs sm:text-sm flex items-center gap-1.5 transition shadow-md cursor-pointer" title="Mostrar/Ocultar Joystick táctil">
+                    <span>🕹️</span>
+                    <span class="hidden sm:inline">Control Táctil</span>
+                </button>
+            </div>
+
+            <!-- Radar / Minimapa -->
+            <div class="bg-[#041408]/90 border border-green-500/50 rounded-xl p-1.5 shadow-lg backdrop-blur-md">
+                <canvas id="minimap" width="110" height="110" class="rounded-lg block"></canvas>
+            </div>
+        </div>
+    </header>
+
+    <!-- Joystick Virtual (Visible por defecto en táctil o mediante botón) -->
+    <div id="joystick-zone" class="hidden">
+        <div id="joystick-knob"></div>
+    </div>
+
+    <!-- Sugerencia de control inferior (PC) -->
+    <div id="pc-hint" class="hidden fixed bottom-4 right-4 z-10 pointer-events-none bg-[#041408]/75 border border-green-500/30 px-3 py-1.5 rounded-lg text-[11px] text-green-400/80">
+        Flechas / WASD: Mover • Ratón (Clic/Arrastrar): Mirar 360° • Clic en objetos: Inspeccionar
+    </div>
+
+    <!-- Modal de Información de Anomalía -->
+    <div id="info-modal" class="hidden fixed inset-0 z-40 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+        <div class="bg-[#041609] border-2 border-green-400 rounded-2xl max-w-lg w-full p-5 sm:p-6 shadow-[0_0_40px_rgba(34,197,94,0.35)] relative overflow-hidden">
+            <!-- Barra superior de archivo -->
+            <div class="flex items-center justify-between border-b border-green-500/40 pb-3 mb-4">
+                <div>
+                    <span id="modal-code" class="text-xs bg-green-900/70 border border-green-400/50 text-green-300 px-2 py-0.5 rounded uppercase tracking-widest">
+                        EXPEDIENTE #00
+                    </span>
+                    <h2 id="modal-title" class="text-xl sm:text-2xl font-bold text-green-300 mt-1.5 glow-text">
+                        TÍTULO DE ANOMALÍA
+                    </h2>
+                </div>
+                <div class="text-right text-[11px] text-green-500">
+                    <div>ARCHIVO M.E.G.</div>
+                    <div>CLASIFICADO</div>
+                </div>
+            </div>
+
+            <!-- Contenido descriptivo -->
+            <div class="space-y-3 text-green-100/90 text-sm sm:text-base leading-relaxed max-h-[55vh] overflow-y-auto pr-1 font-sans">
+                <p id="modal-desc"></p>
+                <div class="bg-green-950/60 border-l-4 border-green-400 p-3 rounded-r-lg text-xs sm:text-sm font-mono text-green-300">
+                    <strong>PROTOCOLO DE SUPERVIVENCIA:</strong>
+                    <p id="modal-protocol" class="mt-1 text-green-200/90"></p>
+                </div>
+            </div>
+
+            <!-- Botón de cierre -->
+            <div class="mt-6 flex justify-end">
+                <button id="btn-close-modal" class="w-full sm:w-auto bg-green-500 hover:bg-green-400 active:scale-95 text-black font-bold py-2.5 px-6 rounded-xl tracking-wider uppercase transition shadow-[0_0_15px_rgba(74,222,128,0.5)] cursor-pointer">
+                    [ CERRAR ARCHIVO Y CONTINUAR ]
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal de Victoria / Completado -->
+    <div id="victory-modal" class="hidden fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-4">
+        <div class="bg-[#04180a] border-2 border-emerald-400 rounded-2xl max-w-md w-full p-6 text-center shadow-[0_0_50px_rgba(52,211,153,0.45)]">
+            <div class="inline-block bg-emerald-900/70 border border-emerald-400 text-emerald-300 text-xs px-3 py-1 rounded-full mb-3">
+                REGISTRO COMPLETADO AL 100%
+            </div>
+            <h2 class="text-2xl sm:text-3xl font-bold text-emerald-300 glow-text mb-3">
+                TODAS LAS ANOMALÍAS DOCUMENTADAS
+            </h2>
+            <p class="text-green-100/90 text-sm sm:text-base font-sans leading-relaxed mb-6">
+                Has localizado y analizado los 5 puntos de interés del Nivel Verde. Aunque no existe una salida garantizada de los Backrooms, tus registros ayudarán a futuros exploradores atrapados en esta dimensión.
+            </p>
+            <div class="flex flex-col sm:flex-row gap-3 justify-center">
+                <button id="btn-keep-exploring" class="bg-emerald-500 hover:bg-emerald-400 text-black font-bold py-2.5 px-5 rounded-xl transition cursor-pointer">
+                    SEGUIR EXPLORANDO
+                </button>
+                <button id="btn-restart" class="bg-transparent border border-emerald-400 text-emerald-300 hover:bg-emerald-950 font-bold py-2.5 px-5 rounded-xl transition cursor-pointer">
+                    REINICIAR RECORRIDO
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Pantalla de Bienvenida -->
+    <div id="welcome-screen" class="fixed inset-0 z-50 bg-[#020a04]/95 backdrop-blur-md flex items-center justify-center p-4">
+        <div class="bg-[#05180a] border-2 border-green-500/70 rounded-2xl max-w-xl w-full p-6 sm:p-8 shadow-[0_0_50px_rgba(34,197,94,0.25)] text-center">
+            <div class="text-xs tracking-[0.25em] text-green-400/80 uppercase mb-2">
+                SIMULACIÓN INMERSIVA EN 360° // WEBGL
+            </div>
+            <h1 class="text-3xl sm:text-5xl font-extrabold text-green-400 glow-text tracking-tight mb-3">
+                NIVEL VERDE
+            </h1>
+            <p class="text-sm sm:text-base text-green-200/80 font-sans mb-6 leading-relaxed">
+                Has atravesado la realidad y caído en una variante monocromática de los <strong>Backrooms</strong>. Cientos de metros de pasillos húmedos, moqueta mohosa y el zumbido incesante de tubos fluorescentes verdosos. Encuentra las <strong>5 anomalías</strong> ocultas.
+            </p>
+
+            <!-- Instrucciones PC vs Móvil -->
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-left mb-6 text-xs sm:text-sm">
+                <div class="bg-[#031006] border border-green-500/30 rounded-xl p-3.5">
+                    <div class="font-bold text-green-300 mb-1 flex items-center gap-1.5">
+                        <span>💻</span> ORDENADOR (PC)
+                    </div>
+                    <ul class="text-green-200/80 space-y-1 font-sans text-xs">
+                        <li>• <strong>Flechas</strong> o <strong>WASD</strong> para caminar.</li>
+                        <li>• <strong>Ratón</strong> (arrastrar o clic) para mirar 360°.</li>
+                        <li>• <strong>Clic</strong> sobre anomalías para leer datos.</li>
+                    </ul>
+                </div>
+
+                <div class="bg-[#031006] border border-green-500/30 rounded-xl p-3.5">
+                    <div class="font-bold text-green-300 mb-1 flex items-center gap-1.5">
+                        <span>📱</span> MÓVIL / TABLET
+                    </div>
+                    <ul class="text-green-200/80 space-y-1 font-sans text-xs">
+                        <li>• <strong>Mueve el teléfono</strong> (Giroscopio 360°) o desliza el dedo.</li>
+                        <li>• Usa el <strong>Joystick táctil</strong> para desplazarte.</li>
+                        <li>• <strong>Toca</strong> las anomalías para inspeccionar.</li>
+                    </ul>
+                </div>
+            </div>
+
+            <button id="btn-enter" class="w-full py-3.5 px-6 bg-green-500 hover:bg-green-400 active:scale-98 text-black font-extrabold text-base sm:text-lg rounded-xl tracking-widest uppercase transition shadow-[0_0_25px_rgba(74,222,128,0.6)] cursor-pointer">
+                ENTRAR AL LABERINTO
+            </button>
+            <p class="text-[11px] text-green-500/70 mt-3">
+                Se recomienda activar el sonido para una experiencia atmosférica completa.
+            </p>
+        </div>
+    </div>
+
+    <script>
+        /**
+         * ============================================================================
+         * NIVEL VERDE // BACKROOMS 360°
+         * Motor 3D en Three.js, Texturas Procedurales, Audio Web API, Raycasting y
+         * Soporte Multiplataforma (Teclado/Ratón + Giroscopio/Joystick Táctil).
+         * ============================================================================
+         */
+
+        // --- CONFIGURACIÓN DEL LABERINTO ---
+        const CELL_SIZE = 5.0;      // Tamaño de cada celda en metros
+        const WALL_HEIGHT = 3.6;    // Altura del techo
+        const PLAYER_HEIGHT = 1.65; // Altura de los ojos
+        const PLAYER_RADIUS = 0.75; // Radio de colisión del jugador
+
+        // Mapa del laberinto (15x15):
+        // 1 = Pared, 0 = Pasillo, 2 = Inicio jugador
+        const MAZE_MAP = [
+            [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+            [1, 2, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1],
+            [1, 0, 1, 0, 1, 0, 1, 1, 1, 0, 1, 0, 1, 0, 1],
+            [1, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1],
+            [1, 0, 1, 1, 1, 1, 1, 0, 1, 1, 1, 0, 1, 0, 1],
+            [1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 1],
+            [1, 1, 1, 0, 1, 0, 1, 1, 1, 1, 1, 0, 1, 0, 1],
+            [1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1],
+            [1, 0, 1, 1, 1, 1, 1, 0, 1, 0, 1, 1, 1, 0, 1],
+            [1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1],
+            [1, 1, 1, 0, 1, 1, 1, 1, 1, 1, 1, 0, 1, 0, 1],
+            [1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1],
+            [1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1],
+            [1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1],
+            [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]
+        ];
+
+        // Datos de las 5 anomalías distribuidas por el laberinto
+        const ANOMALIES_DATA = [
+            {
+                id: 'anom-1',
+                code: 'ANOMALÍA #01-CRT',
+                title: 'Terminal Monocromo Persistente',
+                gridX: 3,
+                gridZ: 1,
+                type: 'terminal',
+                color: 0x4ade80,
+                description: 'Un monitor CRT de fósforo verde de finales de los años 80 descansa sobre un pedestal oxidado. No está conectado a ninguna fuente de energía visible, pero emite un zumbido constante a 60 Hz y muestra líneas de código que describen tus propios movimientos dentro del laberinto.',
+                protocol: 'No intentes apagar el terminal ni introducir comandos en su teclado. Si la pantalla muestra tu nombre real, aléjate inmediatamente sin darle la espalda.'
+            },
+            {
+                id: 'anom-2',
+                code: 'ANOMALÍA #02-DOOR',
+                title: 'Puerta de Contención Sellada',
+                gridX: 9,
+                gridZ: 5,
+                type: 'door',
+                color: 0x22c55e,
+                description: 'Una pesada compuerta industrial incrustada directamente en el papel pintado verde. Presenta marcas de arañazos desde el interior y una temperatura superficial de 4°C. Al acercar el oído se escucha el sonido lejano de lluvia cayendo sobre asfalto.',
+                protocol: 'Bajo ninguna circunstancia fuerces el cerrojo. Las entidades del Nivel Sub-Verde utilizan el sonido de la lluvia para atraer a exploradores desorientados.'
+            },
+            {
+                id: 'anom-3',
+                code: 'ANOMALÍA #03-CLOCK',
+                title: 'Reloj de Pared Asíncrono',
+                gridX: 1,
+                gridZ: 9,
+                type: 'clock',
+                color: 0x86efac,
+                description: 'Un reloj analógico de oficina cuya esfera está teñida por la humedad verdosa del ambiente. Su segundero avanza tres pasos hacia adelante y dos hacia atrás, alterando la percepción temporal de cualquiera que lo observe durante más de diez segundos.',
+                protocol: 'Utiliza este punto como referencia espacial en tu mapa mental, pero evita mirar fijamente las manecillas para prevenir episodios de disociación.'
+            },
+            {
+                id: 'anom-4',
+                code: 'ANOMALÍA #04-VHS',
+                title: 'Cinta Magnética "GRABACIÓN_09"',
+                gridX: 13,
+                gridZ: 11,
+                type: 'vhs',
+                color: 0x34d399,
+                description: 'Un casete VHS abandonado sobre una caja metálica. La etiqueta escrita a mano dice: "SI ENCUENTRAS ESTA CINTA, NO MIRES AL TECHO". La cinta magnética interior vibra suavemente en sincronía con el parpadeo de las lámparas fluorescentes.',
+                protocol: 'Registra su ubicación y déjala exactamente donde la encontraste. Quienes intentaron llevarse la cinta reportaron que los pasillos detrás de ellos desaparecían.'
+            },
+            {
+                id: 'anom-5',
+                code: 'ANOMALÍA #05-EXIT',
+                title: 'Señal de Salida Ilusoria',
+                gridX: 7,
+                gridZ: 13,
+                type: 'exit',
+                color: 0x10b981,
+                description: 'Un letrero luminoso de "SALIDA / EXIT" suspendido en un callejón sin salida. A diferencia de los letreros convencionales, su luz verde es hipnótica y proyecta sombras que no corresponden a ningún objeto físico presente en la habitación.',
+                protocol: 'Es una trampa mimética clásica del Nivel Verde. Nunca corras hacia una señal de salida aislada; verifica siempre que exista una puerta física funcional debajo.'
+            }
+        ];
+
+        // --- VARIABLES GLOBALES ---
+        let scene, camera, renderer;
+        let walls = [];             // Cajas de colisión de paredes
+        let ceilingLights = [];     // Luces fluorescentes para parpadeo
+        let interactiveMeshes = []; // Objetos clicables
+        let anomalyGroups = [];     // Grupos 3D de anomalías para animación
+        let discoveredSet = new Set();
+
+        // Estado del jugador
+        const player = {
+            pos: new THREE.Vector3(0, PLAYER_HEIGHT, 0),
+            yaw: 0,     // Rotación horizontal (radianes)
+            pitch: 0,   // Rotación vertical (radianes)
+            speed: 5.8
+        };
+
+        // Controles de entrada
+        const keys = { w: false, a: false, s: false, d: false, ArrowUp: false, ArrowDown: false, ArrowLeft: false, ArrowRight: false };
+        const joystick = { active: false, x: 0, y: 0 };
+        let isDragging = false;
+        let prevMouse = { x: 0, y: 0 };
+        let dragDistance = 0;
+
+        // Giroscopio
+        let gyroEnabled = false;
+        let initialAlpha = null;
+        let deviceOrientationData = { alpha: 0, beta: 0, gamma: 0 };
+
+        // Estado de UI y Juego
+        let isGameStarted = false;
+        let isModalOpen = false;
+        let hoveredAnomaly = null;
+        let victoryShown = false;
+
+        // Audio Web API
+        let audioCtx = null;
+        let isAudioMuted = false;
+        let humGainNode = null;
+
+        // Raycaster
+        const raycaster = new THREE.Raycaster();
+        const centerScreen = new THREE.Vector2(0, 0);
+
+        // ============================================================================
+        // 1. GENERACIÓN DE TEXTURAS PROCEDURALES (HTML5 CANVAS)
+        // ============================================================================
+
+        function createWallpaperTexture() {
+            const canvas = document.createElement('canvas');
+            canvas.width = 512;
+            canvas.height = 512;
+            const ctx = canvas.getContext('2d');
+
+            // Base verde oliva enfermizo
+            ctx.fillStyle = '#2d4a2b';
+            ctx.fillRect(0, 0, 512, 512);
+
+            // Patrón de rayas verticales y ornamentos clásicos de Backrooms en tonos verdes
+            for (let x = 0; x < 512; x += 64) {
+                ctx.fillStyle = 'rgba(22, 42, 20, 0.45)';
+                ctx.fillRect(x, 0, 28, 512);
+
+                // Motivos geométricos desgastados
+                ctx.strokeStyle = 'rgba(92, 145, 78, 0.32)';
+                ctx.lineWidth = 2;
+                for (let y = 16; y < 512; y += 64) {
+                    ctx.beginPath();
+                    ctx.moveTo(x + 14, y);
+                    ctx.lineTo(x + 24, y + 16);
+                    ctx.lineTo(x + 14, y + 32);
+                    ctx.lineTo(x + 4, y + 16);
+                    ctx.closePath();
+                    ctx.stroke();
+                }
+            }
+
+            // Manchas de humedad y suciedad
+            for (let i = 0; i < 450; i++) {
+                const rx = Math.random() * 512;
+                const ry = Math.random() * 512;
+                const radius = Math.random() * 18 + 2;
+                ctx.fillStyle = Math.random() > 0.5 ? 'rgba(15, 30, 14, 0.08)' : 'rgba(115, 165, 95, 0.05)';
+                ctx.beginPath();
+                ctx.arc(rx, ry, radius, 0, Math.PI * 2);
+                ctx.fill();
+            }
+
+            // Rodapié inferior oscuro
+            ctx.fillStyle = '#142613';
+            ctx.fillRect(0, 470, 512, 42);
+            ctx.fillStyle = '#1f3b1e';
+            ctx.fillRect(0, 466, 512, 4);
+
+            const tex = new THREE.CanvasTexture(canvas);
+            tex.wrapS = THREE.RepeatWrapping;
+            tex.wrapT = THREE.RepeatWrapping;
+            tex.repeat.set(2, 1);
+            return tex;
+        }
+
+        function createCarpetTexture() {
+            const canvas = document.createElement('canvas');
+            canvas.width = 512;
+            canvas.height = 512;
+            const ctx = canvas.getContext('2d');
+
+            // Base moqueta verde musgo húmeda
+            ctx.fillStyle = '#1c331b';
+            ctx.fillRect(0, 0, 512, 512);
+
+            // Ruido de fibras de moqueta
+            for (let i = 0; i < 18000; i++) {
+                const x = Math.random() * 512;
+                const y = Math.random() * 512;
+                const shade = Math.random();
+                if (shade < 0.33) ctx.fillStyle = '#132412';
+                else if (shade < 0.66) ctx.fillStyle = '#264224';
+                else ctx.fillStyle = '#31522e';
+                ctx.fillRect(x, y, 2, 2);
+            }
+
+            // Manchas oscuras de humedad en el suelo
+            for (let i = 0; i < 25; i++) {
+                const grad = ctx.createRadialGradient(
+                    Math.random() * 512, Math.random() * 512, 5,
+                    Math.random() * 512, Math.random() * 512, 70
+                );
+                grad.addColorStop(0, 'rgba(8, 18, 8, 0.35)');
+                grad.addColorStop(1, 'rgba(8, 18, 8, 0)');
+                ctx.fillStyle = grad;
+                ctx.fillRect(0, 0, 512, 512);
+            }
+
+            const tex = new THREE.CanvasTexture(canvas);
+            tex.wrapS = THREE.RepeatWrapping;
+            tex.wrapT = THREE.RepeatWrapping;
+            tex.repeat.set(22, 22);
+            return tex;
+        }
+
+        function createCeilingTexture() {
+            const canvas = document.createElement('canvas');
+            canvas.width = 512;
+            canvas.height = 512;
+            const ctx = canvas.getContext('2d');
+
+            // Placas acústicas verdosas
+            ctx.fillStyle = '#243b23';
+            ctx.fillRect(0, 0, 512, 512);
+
+            // Rejilla metálica de placas
+            ctx.strokeStyle = '#122111';
+            ctx.lineWidth = 6;
+            const step = 128;
+            for (let i = 0; i <= 512; i += step) {
+                ctx.beginPath();
+                ctx.moveTo(i, 0);
+                ctx.lineTo(i, 512);
+                ctx.stroke();
+
+                ctx.beginPath();
+                ctx.moveTo(0, i);
+                ctx.lineTo(512, i);
+                ctx.stroke();
+            }
+
+            // Puntos acústicos
+            ctx.fillStyle = 'rgba(10, 20, 10, 0.45)';
+            for (let i = 0; i < 4000; i++) {
+                ctx.fillRect(Math.random() * 512, Math.random() * 512, 2, 2);
+            }
+
+            const tex = new THREE.CanvasTexture(canvas);
+            tex.wrapS = THREE.RepeatWrapping;
+            tex.wrapT = THREE.RepeatWrapping;
+            tex.repeat.set(18, 18);
+            return tex;
+        }
+
+        // ============================================================================
+        // 2. SISTEMA DE AUDIO AMBIENTAL (WEB AUDIO API)
+        // ============================================================================
+
+        function initAudio() {
+            if (audioCtx) {
+                if (audioCtx.state === 'suspended') audioCtx.resume();
+                return;
+            }
+            try {
+                const AudioContext = window.AudioContext || window.webkitAudioContext;
+                audioCtx = new AudioContext();
+
+                // Oscilador base 60Hz (zumbido eléctrico de balasto fluorescente)
+                const osc1 = audioCtx.createOscillator();
+                osc1.type = 'sawtooth';
+                osc1.frequency.setValueAtTime(60, audioCtx.currentTime);
+
+                // Segundo oscilador armónico 120Hz
+                const osc2 = audioCtx.createOscillator();
+                osc2.type = 'sine';
+                osc2.frequency.setValueAtTime(120, audioCtx.currentTime);
+
+                // Filtro paso bajo para suavizar el zumbido y hacerlo inquietante
+                const filter = audioCtx.createBiquadFilter();
+                filter.type = 'lowpass';
+                filter.frequency.setValueAtTime(210, audioCtx.currentTime);
+
+                humGainNode = audioCtx.createGain();
+                humGainNode.gain.setValueAtTime(0.065, audioCtx.currentTime);
+
+                osc1.connect(filter);
+                osc2.connect(filter);
+                filter.connect(humGainNode);
+                humGainNode.connect(audioCtx.destination);
+
+                osc1.start();
+                osc2.start();
+            } catch (e) {
+                console.warn('Web Audio API no disponible:', e);
+            }
+        }
+
+        function playBeepSound(freq = 620, duration = 0.12) {
+            if (!audioCtx || isAudioMuted) return;
+            try {
+                const osc = audioCtx.createOscillator();
+                const gain = audioCtx.createGain();
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+                gain.gain.setValueAtTime(0.08, audioCtx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + duration);
+                osc.connect(gain);
+                gain.connect(audioCtx.destination);
+                osc.start();
+                osc.stop(audioCtx.currentTime + duration);
+            } catch (e) {}
+        }
+
+        function toggleAudio() {
+            isAudioMuted = !isAudioMuted;
+            const icon = document.getElementById('audio-icon');
+            const label = document.getElementById('audio-label');
+            if (isAudioMuted) {
+                icon.textContent = '🔇';
+                label.textContent = 'Audio OFF';
+                if (humGainNode && audioCtx) humGainNode.gain.setTargetAtTime(0, audioCtx.currentTime, 0.05);
+            } else {
+                icon.textContent = '🔊';
+                label.textContent = 'Audio ON';
+                if (!audioCtx) initAudio();
+                if (humGainNode && audioCtx) humGainNode.gain.setTargetAtTime(0.065, audioCtx.currentTime, 0.05);
+            }
+        }
+
+        // ============================================================================
+        // 3. INICIALIZACIÓN DE ESCENA 3D Y CONSTRUCCIÓN DEL LABERINTO
+        // ============================================================================
+
+        function initScene() {
+            const container = document.getElementById('canvas-container');
+
+            scene = new THREE.Scene();
+            // Niebla verde oscura densa para ocultar el horizonte y crear claustrofobia
+            scene.background = new THREE.Color(0x061709);
+            scene.fog = new THREE.FogExp2(0x061709, 0.082);
+
+            camera = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.1, 45);
+            camera.rotation.order = 'YXZ'; // Crucial para FPS y Giroscopio sin Gimbal Lock
+
+            renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+            container.appendChild(renderer.domElement);
+
+            // Iluminación ambiental verdosa tenue
+            const ambientLight = new THREE.AmbientLight(0x28542c, 0.72);
+            scene.add(ambientLight);
+
+            // Materiales con texturas procedurales
+            const wallTex = createWallpaperTexture();
+            const floorTex = createCarpetTexture();
+            const ceilingTex = createCeilingTexture();
+
+            const wallMat = new THREE.MeshStandardMaterial({
+                map: wallTex,
+                roughness: 0.85,
+                metalness: 0.05
+            });
+
+            const floorMat = new THREE.MeshStandardMaterial({
+                map: floorTex,
+                roughness: 0.95,
+                metalness: 0.02
+            });
+
+            const ceilingMat = new THREE.MeshStandardMaterial({
+                map: ceilingTex,
+                roughness: 0.9
+            });
+
+            const mazeWidth = MAZE_MAP[0].length * CELL_SIZE;
+            const mazeDepth = MAZE_MAP.length * CELL_SIZE;
+
+            // Suelo completo
+            const floorGeo = new THREE.PlaneGeometry(mazeWidth, mazeDepth);
+            const floorMesh = new THREE.Mesh(floorGeo, floorMat);
+            floorMesh.rotation.x = -Math.PI / 2;
+            floorMesh.position.set(mazeWidth / 2 - CELL_SIZE / 2, 0, mazeDepth / 2 - CELL_SIZE / 2);
+            scene.add(floorMesh);
+
+            // Techo completo
+            const ceilingGeo = new THREE.PlaneGeometry(mazeWidth, mazeDepth);
+            const ceilingMesh = new THREE.Mesh(ceilingGeo, ceilingMat);
+            ceilingMesh.rotation.x = Math.PI / 2;
+            ceilingMesh.position.set(mazeWidth / 2 - CELL_SIZE / 2, WALL_HEIGHT, mazeDepth / 2 - CELL_SIZE / 2);
+            scene.add(ceilingMesh);
+
+            // Geometría reutilizable para bloques de pared y paneles fluorescentes
+            const wallGeo = new THREE.BoxGeometry(CELL_SIZE, WALL_HEIGHT, CELL_SIZE);
+            const lightPanelGeo = new THREE.BoxGeometry(1.4, 0.08, 0.7);
+            const lightPanelMat = new THREE.MeshBasicMaterial({ color: 0xbbf7d0 });
+
+            // Construir celdas del laberinto
+            for (let z = 0; z < MAZE_MAP.length; z++) {
+                for (let x = 0; x < MAZE_MAP[z].length; x++) {
+                    const cell = MAZE_MAP[z][x];
+                    const worldX = x * CELL_SIZE;
+                    const worldZ = z * CELL_SIZE;
+
+                    if (cell === 1) {
+                        const wallMesh = new THREE.Mesh(wallGeo, wallMat);
+                        wallMesh.position.set(worldX, WALL_HEIGHT / 2, worldZ);
+                        scene.add(wallMesh);
+
+                        // Guardar bounding box 2D para colisiones rápidas
+                        walls.push({
+                            minX: worldX - CELL_SIZE / 2,
+                            maxX: worldX + CELL_SIZE / 2,
+                            minZ: worldZ - CELL_SIZE / 2,
+                            maxZ: worldZ + CELL_SIZE / 2
+                        });
+                    } else {
+                        // Posición inicial del jugador
+                        if (cell === 2) {
+                            player.pos.set(worldX, PLAYER_HEIGHT, worldZ);
+                            player.yaw = -Math.PI / 2; // Mirando hacia el pasillo abierto
+                        }
+
+                        // Colocar lámparas fluorescentes en patrón alterno en pasillos
+                        if ((x + z) % 2 === 0) {
+                            const panel = new THREE.Mesh(lightPanelGeo, lightPanelMat.clone());
+                            panel.position.set(worldX, WALL_HEIGHT - 0.04, worldZ);
+                            scene.add(panel);
+
+                            // Añadir PointLight solo en nodos clave para mantener alto rendimiento en móviles
+                            if (x % 2 === 1 && z % 2 === 1) {
+                                const ptLight = new THREE.PointLight(0x6ee7b7, 1.15, 13, 1.6);
+                                ptLight.position.set(worldX, WALL_HEIGHT - 0.35, worldZ);
+                                scene.add(ptLight);
+                                ceilingLights.push({
+                                    light: ptLight,
+                                    panel: panel,
+                                    baseIntensity: 1.15,
+                                    flickerOffset: Math.random() * 100
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Crear los 5 elementos interactivos
+            buildAnomalies();
+
+            // Vincular eventos
+            setupEvents();
+
+            // Iniciar bucle de renderizado
+            requestAnimationFrame(animate);
+        }
+
+        // ============================================================================
+        // 4. CREACIÓN DE ELEMENTOS INTERACTIVOS (ANOMALÍAS)
+        // ============================================================================
+
+        function buildAnomalies() {
+            ANOMALIES_DATA.forEach((data) => {
+                const group = new THREE.Group();
+                const worldX = data.gridX * CELL_SIZE;
+                const worldZ = data.gridZ * CELL_SIZE;
+                group.position.set(worldX, 0, worldZ);
+
+                // Pedestal o base común
+                const baseMat = new THREE.MeshStandardMaterial({ color: 0x0f2412, roughness: 0.7, metalness: 0.4 });
+                const glowMat = new THREE.MeshBasicMaterial({ color: data.color });
+
+                if (data.type === 'terminal') {
+                    // Pedestal + Monitor CRT antiguo
+                    const stand = new THREE.Mesh(new THREE.BoxGeometry(0.9, 1.0, 0.8), baseMat);
+                    stand.position.y = 0.5;
+                    group.add(stand);
+
+                    const monitor = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.65, 0.65), baseMat);
+                    monitor.position.y = 1.32;
+                    group.add(monitor);
+
+                    const screen = new THREE.Mesh(new THREE.PlaneGeometry(0.58, 0.48), glowMat);
+                    screen.position.set(0, 1.32, 0.33);
+                    group.add(screen);
+                } else if (data.type === 'door') {
+                    // Puerta metálica sellada independiente en medio del sector
+                    const frame = new THREE.Mesh(new THREE.BoxGeometry(1.5, 2.5, 0.25), baseMat);
+                    frame.position.y = 1.25;
+                    group.add(frame);
+
+                    const strip = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.08, 0.28), glowMat);
+                    strip.position.y = 1.5;
+                    group.add(strip);
+                } else if (data.type === 'clock') {
+                    // Columna con reloj flotante/montado
+                    const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.3, 2.1, 12), baseMat);
+                    pillar.position.y = 1.05;
+                    group.add(pillar);
+
+                    const clockFace = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 0.1, 24), glowMat);
+                    clockFace.rotation.x = Math.PI / 2;
+                    clockFace.position.set(0, 1.75, 0.26);
+                    group.add(clockFace);
+                } else if (data.type === 'vhs') {
+                    // Mesa metálica + Cinta VHS brillante
+                    const table = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.95, 0.8), baseMat);
+                    table.position.y = 0.475;
+                    group.add(table);
+
+                    const vhs = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.08, 0.28), glowMat);
+                    vhs.position.y = 1.02;
+                    vhs.rotation.y = 0.4;
+                    group.add(vhs);
+                } else if (data.type === 'exit') {
+                    // Cartel luminoso suspendido de "SALIDA"
+                    const chain1 = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 1.2), baseMat);
+                    chain1.position.set(-0.45, WALL_HEIGHT - 0.6, 0);
+                    const chain2 = chain1.clone();
+                    chain2.position.x = 0.45;
+                    group.add(chain1, chain2);
+
+                    const signBox = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.45, 0.12), glowMat);
+                    signBox.position.y = WALL_HEIGHT - 1.25;
+                    group.add(signBox);
+                }
+
+                // Anillo indicador sutil en el suelo para ayudar a localizar la anomalía
+                const ringGeo = new THREE.RingGeometry(0.75, 0.88, 32);
+                const ringMat = new THREE.MeshBasicMaterial({
+                    color: data.color,
+                    side: THREE.DoubleSide,
+                    transparent: true,
+                    opacity: 0.55
+                });
+                const ring = new THREE.Mesh(ringGeo, ringMat);
+                ring.rotation.x = -Math.PI / 2;
+                ring.position.y = 0.02;
+                group.add(ring);
+
+                // Luz puntual local de la anomalía
+                const anomLight = new THREE.PointLight(data.color, 1.3, 6.5);
+                anomLight.position.y = 1.4;
+                group.add(anomLight);
+
+                // Hitbox invisible amplia para facilitar clic/toque en móvil y PC
+                const hitbox = new THREE.Mesh(
+                    new THREE.BoxGeometry(1.8, 2.8, 1.8),
+                    new THREE.MeshBasicMaterial({ visible: false })
+                );
+                hitbox.position.y = 1.4;
+                hitbox.userData = { anomalyData: data };
+                group.add(hitbox);
+
+                interactiveMeshes.push(hitbox);
+                anomalyGroups.push({ group, ring, data });
+                scene.add(group);
+            });
+        }
+
+        // ============================================================================
+        // 5. CONTROLES MULTIPLATAFORMA (TECLADO, RATÓN, JOYSTICK Y GIROSCOPIO)
+        // ============================================================================
+
+        function setupEvents() {
+            // Redimensionado fluido
+            window.addEventListener('resize', () => {
+                camera.aspect = window.innerWidth / window.innerHeight;
+                camera.updateProjectionMatrix();
+                renderer.setSize(window.innerWidth, window.innerHeight);
+            });
+
+            // Teclado (Flechas + WASD)
+            window.addEventListener('keydown', (e) => {
+                if (keys.hasOwnProperty(e.key)) keys[e.key] = true;
+                if (e.key === 'Escape' && isModalOpen) closeAnomalyModal();
+            });
+            window.addEventListener('keyup', (e) => {
+                if (keys.hasOwnProperty(e.key)) keys[e.key] = false;
+            });
+
+            // Ratón en el canvas: Arrastrar para mirar 360° y Clic para inspeccionar
+            const domElem = renderer.domElement;
+
+            domElem.addEventListener('mousedown', (e) => {
+                if (!isGameStarted || isModalOpen) return;
+                isDragging = true;
+                dragDistance = 0;
+                prevMouse.x = e.clientX;
+                prevMouse.y = e.clientY;
+            });
+
+            window.addEventListener('mousemove', (e) => {
+                if (!isDragging || isModalOpen) return;
+                const dx = e.clientX - prevMouse.x;
+                const dy = e.clientY - prevMouse.y;
+                dragDistance += Math.abs(dx) + Math.abs(dy);
+
+                player.yaw -= dx * 0.0042;
+                player.pitch -= dy * 0.0042;
+                player.pitch = Math.max(-Math.PI / 2.2, Math.min(Math.PI / 2.2, player.pitch));
+
+                prevMouse.x = e.clientX;
+                prevMouse.y = e.clientY;
+            });
+
+            window.addEventListener('mouseup', (e) => {
+                if (isDragging && dragDistance < 8 && isGameStarted && !isModalOpen) {
+                    // Fue un clic limpio: intentar interactuar con anomalía
+                    handleScreenTapOrClick(e.clientX, e.clientY);
+                }
+                isDragging = false;
+            });
+
+            // Touch en el canvas (Mirar arrastrando el dedo + Tocar anomalías)
+            let touchLookId = null;
+            let prevTouch = { x: 0, y: 0 };
+            let touchMovedDist = 0;
+
+            domElem.addEventListener('touchstart', (e) => {
+                if (!isGameStarted || isModalOpen) return;
+                for (let i = 0; i < e.changedTouches.length; i++) {
+                    const t = e.changedTouches[i];
+                    if (touchLookId === null) {
+                        touchLookId = t.identifier;
+                        prevTouch.x = t.clientX;
+                        prevTouch.y = t.clientY;
+                        touchMovedDist = 0;
+                    }
+                }
+            }, { passive: false });
+
+            domElem.addEventListener('touchmove', (e) => {
+                if (!isGameStarted || isModalOpen) return;
+                for (let i = 0; i < e.changedTouches.length; i++) {
+                    const t = e.changedTouches[i];
+                    if (t.identifier === touchLookId) {
+                        const dx = t.clientX - prevTouch.x;
+                        const dy = t.clientY - prevTouch.y;
+                        touchMovedDist += Math.abs(dx) + Math.abs(dy);
+
+                        player.yaw -= dx * 0.0055;
+                        player.pitch -= dy * 0.0055;
+                        player.pitch = Math.max(-Math.PI / 2.2, Math.min(Math.PI / 2.2, player.pitch));
+
+                        prevTouch.x = t.clientX;
+                        prevTouch.y = t.clientY;
+                    }
+                }
+            }, { passive: false });
+
+            domElem.addEventListener('touchend', (e) => {
+                for (let i = 0; i < e.changedTouches.length; i++) {
+                    const t = e.changedTouches[i];
+                    if (t.identifier === touchLookId) {
+                        if (touchMovedDist < 12 && isGameStarted && !isModalOpen) {
+                            handleScreenTapOrClick(t.clientX, t.clientY);
+                        }
+                        touchLookId = null;
+                    }
+                }
+            });
+
+            // Configurar Joystick Táctil Virtual
+            setupJoystick();
+
+            // Botones de interfaz
+            document.getElementById('btn-enter').addEventListener('click', startGame);
+            document.getElementById('btn-audio').addEventListener('click', toggleAudio);
+            document.getElementById('btn-gyro').addEventListener('click', requestGyroPermission);
+            document.getElementById('btn-toggle-joy').addEventListener('click', () => {
+                const joy = document.getElementById('joystick-zone');
+                joy.classList.toggle('hidden');
+            });
+            document.getElementById('btn-close-modal').addEventListener('click', closeAnomalyModal);
+            document.getElementById('btn-keep-exploring').addEventListener('click', () => {
+                document.getElementById('victory-modal').classList.add('hidden');
+                isModalOpen = false;
+            });
+            document.getElementById('btn-restart').addEventListener('click', resetGame);
+        }
+
+        function setupJoystick() {
+            const zone = document.getElementById('joystick-zone');
+            const knob = document.getElementById('joystick-knob');
+            const maxRadius = 40;
+            let joyTouchId = null;
+
+            const updateJoy = (clientX, clientY) => {
+                const rect = zone.getBoundingClientRect();
+                const centerX = rect.left + rect.width / 2;
+                const centerY = rect.top + rect.height / 2;
+                let dx = clientX - centerX;
+                let dy = clientY - centerY;
+                const dist = Math.hypot(dx, dy);
+
+                if (dist > maxRadius) {
+                    dx = (dx / dist) * maxRadius;
+                    dy = (dy / dist) * maxRadius;
+                }
+
+                knob.style.transform = `translate(${dx}px, ${dy}px)`;
+                joystick.x = dx / maxRadius; // Izquierda/Derecha (-1 a 1)
+                joystick.y = dy / maxRadius; // Arriba/Abajo (-1 a 1)
+            };
+
+            zone.addEventListener('touchstart', (e) => {
+                e.stopPropagation();
+                const t = e.changedTouches[0];
+                joyTouchId = t.identifier;
+                joystick.active = true;
+                updateJoy(t.clientX, t.clientY);
+            }, { passive: false });
+
+            zone.addEventListener('touchmove', (e) => {
+                e.stopPropagation();
+                for (let i = 0; i < e.changedTouches.length; i++) {
+                    const t = e.changedTouches[i];
+                    if (t.identifier === joyTouchId) {
+                        updateJoy(t.clientX, t.clientY);
+                    }
+                }
+            }, { passive: false });
+
+            const endJoy = (e) => {
+                for (let i = 0; i < e.changedTouches.length; i++) {
+                    if (e.changedTouches[i].identifier === joyTouchId) {
+                        joyTouchId = null;
+                        joystick.active = false;
+                        joystick.x = 0;
+                        joystick.y = 0;
+                        knob.style.transform = `translate(0px, 0px)`;
+                    }
+                }
+            };
+
+            zone.addEventListener('touchend', endJoy);
+            zone.addEventListener('touchcancel', endJoy);
+        }
+
+        // ============================================================================
+        // 6. GIROSCOPIO / ORIENTACIÓN DEL DISPOSITIVO (360° MÓVIL)
+        // ============================================================================
+
+        function requestGyroPermission() {
+            const gyroLabel = document.getElementById('gyro-label');
+
+            if (gyroEnabled) {
+                gyroEnabled = false;
+                gyroLabel.textContent = 'Giroscopio: OFF';
+                return;
+            }
+
+            if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+                // iOS 13+ requiere solicitud explícita mediante gesto de usuario
+                DeviceOrientationEvent.requestPermission()
+                    .then((response) => {
+                        if (response === 'granted') {
+                            enableGyroListener();
+                        } else {
+                            gyroLabel.textContent = 'Giroscopio: Denegado';
+                        }
+                    })
+                    .catch((err) => {
+                        console.warn('Error giroscopio iOS:', err);
+                        gyroLabel.textContent = 'Sin sensor';
+                    });
+            } else if ('DeviceOrientationEvent' in window) {
+                // Android / Otros navegadores
+                enableGyroListener();
+            } else {
+                gyroLabel.textContent = 'No soportado';
+            }
+        }
+
+        function enableGyroListener() {
+            gyroEnabled = true;
+            initialAlpha = null;
+            document.getElementById('gyro-label').textContent = 'Giroscopio: ON';
+            window.addEventListener('deviceorientation', handleDeviceOrientation);
+        }
+
+        function handleDeviceOrientation(event) {
+            if (!gyroEnabled || event.alpha === null) return;
+            if (initialAlpha === null) {
+                initialAlpha = event.alpha;
+            }
+            deviceOrientationData.alpha = event.alpha;
+            deviceOrientationData.beta = event.beta || 90;
+            deviceOrientationData.gamma = event.gamma || 0;
+        }
+
+        function applyGyroRotation() {
+            if (!gyroEnabled || initialAlpha === null) return;
+
+            // Convertir orientación del teléfono en ángulos de cámara FPS
+            const alphaRad = THREE.MathUtils.degToRad(deviceOrientationData.alpha - initialAlpha);
+            const betaRad = THREE.MathUtils.degToRad(deviceOrientationData.beta - 90);
+
+            player.yaw = alphaRad;
+            player.pitch = Math.max(-Math.PI / 2.2, Math.min(Math.PI / 2.2, betaRad));
+        }
+
+        // ============================================================================
+        // 7. FÍSICA DE MOVIMIENTO Y DETECCIÓN DE COLISIONES CON PAREDES
+        // ============================================================================
+
+        function checkCollision(nextX, nextZ) {
+            for (let i = 0; i < walls.length; i++) {
+                const w = walls[i];
+                // Punto más cercano del rectángulo de pared al círculo del jugador
+                const closestX = Math.max(w.minX, Math.min(nextX, w.maxX));
+                const closestZ = Math.max(w.minZ, Math.min(nextZ, w.maxZ));
+
+                const dx = nextX - closestX;
+                const dz = nextZ - closestZ;
+                if ((dx * dx + dz * dz) < (PLAYER_RADIUS * PLAYER_RADIUS)) {
+                    return true; // Colisión detectada
+                }
+            }
+            return false;
+        }
+
+        function updateMovement(dt) {
+            if (!isGameStarted || isModalOpen) return;
+
+            // Vector adelante y derecha según yaw de la cámara
+            const forwardX = -Math.sin(player.yaw);
+            const forwardZ = -Math.cos(player.yaw);
+            const rightX = Math.cos(player.yaw);
+            const rightZ = -Math.sin(player.yaw);
+
+            let moveForward = 0;
+            let moveRight = 0;
+
+            // Teclado
+            if (keys.w || keys.ArrowUp) moveForward += 1;
+            if (keys.s || keys.ArrowDown) moveForward -= 1;
+            if (keys.d || keys.ArrowRight) moveRight += 1;
+            if (keys.a || keys.ArrowLeft) moveRight -= 1;
+
+            // Joystick táctil
+            if (joystick.active) {
+                moveForward -= joystick.y;
+                moveRight += joystick.x;
+            }
+
+            // Normalizar velocidad diagonal
+            const len = Math.hypot(moveForward, moveRight);
+            if (len > 1) {
+                moveForward /= len;
+                moveRight /= len;
+            }
+
+            const velX = (forwardX * moveForward + rightX * moveRight) * player.speed * dt;
+            const velZ = (forwardZ * moveForward + rightZ * moveRight) * player.speed * dt;
+
+            // Deslizamiento suave por las paredes (comprobando eje X y eje Z por separado)
+            if (!checkCollision(player.pos.x + velX, player.pos.z)) {
+                player.pos.x += velX;
+            }
+            if (!checkCollision(player.pos.x, player.pos.z + velZ)) {
+                player.pos.z += velZ;
+            }
+
+            // Balanceo sutil de cámara al caminar (head-bobbing)
+            if (len > 0.1) {
+                const bob = Math.sin(performance.now() * 0.01) * 0.045;
+                camera.position.set(player.pos.x, player.pos.y + bob, player.pos.z);
+            } else {
+                camera.position.copy(player.pos);
+            }
+
+            // Aplicar rotación
+            if (gyroEnabled) applyGyroRotation();
+            camera.rotation.y = player.yaw;
+            camera.rotation.x = player.pitch;
+
+            // Actualizar coordenadas HUD
+            const gx = Math.round(player.pos.x / CELL_SIZE);
+            const gz = Math.round(player.pos.z / CELL_SIZE);
+            document.getElementById('coords-display').textContent =
+                `SECTOR: X:${String(gx).padStart(2, '0')} Z:${String(gz).padStart(2, '0')} | HUMEDAD: 94%`;
+        }
+
+        // ============================================================================
+        // 8. INTERACCIÓN CON ANOMALÍAS (RAYCASTING Y PROXIMIDAD)
+        // ============================================================================
+
+        function updateRaycasting() {
+            if (!isGameStarted || isModalOpen) return;
+
+            raycaster.setFromCamera(centerScreen, camera);
+            const intersects = raycaster.intersectObjects(interactiveMeshes);
+
+            const reticle = document.getElementById('reticle');
+            const prompt = document.getElementById('interact-prompt');
+
+            if (intersects.length > 0 && intersects[0].distance < 5.5) {
+                hoveredAnomaly = intersects[0].object.userData.anomalyData;
+                reticle.classList.add('active');
+                prompt.classList.remove('hidden');
+            } else {
+                // Comprobar también proximidad directa (por si el jugador está justo al lado en móvil)
+                let nearAnom = null;
+                for (const item of anomalyGroups) {
+                    const dist = player.pos.distanceTo(item.group.position);
+                    if (dist < 2.6) {
+                        nearAnom = item.data;
+                        break;
+                    }
+                }
+                hoveredAnomaly = nearAnom;
+                if (nearAnom) {
+                    reticle.classList.add('active');
+                    prompt.classList.remove('hidden');
+                } else {
+                    reticle.classList.remove('active');
+                    prompt.classList.add('hidden');
+                }
+            }
+        }
+
+        function handleScreenTapOrClick(clientX, clientY) {
+            // 1. Raycast desde el punto exacto donde el usuario tocó o hizo clic
+            const pointer = new THREE.Vector2(
+                (clientX / window.innerWidth) * 2 - 1,
+                -(clientY / window.innerHeight) * 2 + 1
+            );
+            raycaster.setFromCamera(pointer, camera);
+            const hits = raycaster.intersectObjects(interactiveMeshes);
+
+            if (hits.length > 0 && hits[0].distance < 6.5) {
+                openAnomalyModal(hits[0].object.userData.anomalyData);
+                return;
+            }
+
+            // 2. Si ya había una anomalía resaltada en la retícula central, abrirla
+            if (hoveredAnomaly) {
+                openAnomalyModal(hoveredAnomaly);
+            }
+        }
+
+        function openAnomalyModal(data) {
+            isModalOpen = true;
+            playBeepSound(780, 0.14);
+
+            document.getElementById('modal-code').textContent = data.code;
+            document.getElementById('modal-title').textContent = data.title;
+            document.getElementById('modal-desc').textContent = data.description;
+            document.getElementById('modal-protocol').textContent = data.protocol;
+
+            document.getElementById('info-modal').classList.remove('hidden');
+            document.getElementById('interact-prompt').classList.add('hidden');
+
+            // Registrar anomalía descubierta
+            if (!discoveredSet.has(data.id)) {
+                discoveredSet.add(data.id);
+                document.getElementById('anomaly-counter').textContent =
+                    `${discoveredSet.size} / ${ANOMALIES_DATA.length}`;
+            }
+        }
+
+        function closeAnomalyModal() {
+            playBeepSound(440, 0.1);
+            document.getElementById('info-modal').classList.add('hidden');
+            isModalOpen = false;
+
+            // Mostrar modal de victoria si se descubrieron las 5 anomalías
+            if (discoveredSet.size === ANOMALIES_DATA.length && !victoryShown) {
+                victoryShown = true;
+                setTimeout(() => {
+                    isModalOpen = true;
+                    playBeepSound(920, 0.25);
+                    document.getElementById('victory-modal').classList.remove('hidden');
+                }, 350);
+            }
+        }
+
+        // ============================================================================
+        // 9. MINIMAPA / RADAR EN TIEMPO REAL
+        // ============================================================================
+
+        function drawMinimap() {
+            const canvas = document.getElementById('minimap');
+            const ctx = canvas.getContext('2d');
+            const size = canvas.width;
+            const rows = MAZE_MAP.length;
+            const cols = MAZE_MAP[0].length;
+            const tile = size / cols;
+
+            ctx.fillStyle = '#031206';
+            ctx.fillRect(0, 0, size, size);
+
+            // Dibujar paredes y pasillos
+            for (let z = 0; z < rows; z++) {
+                for (let x = 0; x < cols; x++) {
+                    if (MAZE_MAP[z][x] === 1) {
+                        ctx.fillStyle = '#14451e';
+                        ctx.fillRect(x * tile, z * tile, tile, tile);
+                    }
+                }
+            }
+
+            // Dibujar puntos de anomalías
+            ANOMALIES_DATA.forEach((anom) => {
+                const isFound = discoveredSet.has(anom.id);
+                ctx.fillStyle = isFound ? '#34d399' : '#facc15';
+                ctx.beginPath();
+                ctx.arc((anom.gridX + 0.5) * tile, (anom.gridZ + 0.5) * tile, isFound ? 2.5 : 3.2, 0, Math.PI * 2);
+                ctx.fill();
+            });
+
+            // Dibujar jugador y dirección de visión
+            const px = (player.pos.x / CELL_SIZE + 0.5) * tile;
+            const pz = (player.pos.z / CELL_SIZE + 0.5) * tile;
+
+            ctx.save();
+            ctx.translate(px, pz);
+            ctx.rotate(-player.yaw);
+
+            // Cono de visión
+            ctx.fillStyle = 'rgba(74, 222, 128, 0.28)';
+            ctx.beginPath();
+            ctx.moveTo(0, 0);
+            ctx.lineTo(-8, -16);
+            ctx.lineTo(8, -16);
+            ctx.closePath();
+            ctx.fill();
+
+            // Punto jugador
+            ctx.fillStyle = '#ffffff';
+            ctx.beginPath();
+            ctx.arc(0, 0, 2.8, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+        }
+
+        // ============================================================================
+        // 10. FLUJO DE INICIO, REINICIO Y BUCLE DE ANIMACIÓN
+        // ============================================================================
+
+        function startGame() {
+            initAudio();
+            playBeepSound(540, 0.15);
+
+            document.getElementById('welcome-screen').classList.add('hidden');
+            document.getElementById('hud').classList.remove('hidden');
+
+            // Detectar dispositivo táctil para mostrar automáticamente el joystick
+            const isTouchDevice = ('ontouchstart' in window) || (navigator.maxTouchPoints > 0);
+            if (isTouchDevice) {
+                document.getElementById('joystick-zone').classList.remove('hidden');
+                // Intentar activar giroscopio automáticamente en iOS si está disponible
+                if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+                    requestGyroPermission();
+                }
+            } else {
+                document.getElementById('pc-hint').classList.remove('hidden');
+            }
+
+            isGameStarted = true;
+        }
+
+        function resetGame() {
+            discoveredSet.clear();
+            victoryShown = false;
+            isModalOpen = false;
+            document.getElementById('victory-modal').classList.add('hidden');
+            document.getElementById('anomaly-counter').textContent = `0 / ${ANOMALIES_DATA.length}`;
+
+            // Devolver jugador al inicio
+            for (let z = 0; z < MAZE_MAP.length; z++) {
+                for (let x = 0; x < MAZE_MAP[z].length; x++) {
+                    if (MAZE_MAP[z][x] === 2) {
+                        player.pos.set(x * CELL_SIZE, PLAYER_HEIGHT, z * CELL_SIZE);
+                        player.yaw = -Math.PI / 2;
+                        player.pitch = 0;
+                    }
+                }
+            }
+        }
+
+        let lastTime = performance.now();
+
+        function animate(now) {
+            requestAnimationFrame(animate);
+
+            const dt = Math.min((now - lastTime) / 1000, 0.1);
+            lastTime = now;
+
+            // Parpadeo inquietante de luces fluorescentes del techo
+            const timeSec = now * 0.001;
+            ceilingLights.forEach((item) => {
+                const noise = Math.sin(timeSec * 14 + item.flickerOffset) * Math.cos(timeSec * 37 + item.flickerOffset);
+                if (noise > 0.92) {
+                    item.light.intensity = item.baseIntensity * 0.25;
+                    item.panel.material.color.setHex(0x2d5a36);
+                } else {
+                    item.light.intensity = item.baseIntensity;
+                    item.panel.material.color.setHex(0xbbf7d0);
+                }
+            });
+
+            // Animación sutil de anillos en las anomalías
+            anomalyGroups.forEach((item, idx) => {
+                const pulse = 1 + Math.sin(timeSec * 3 + idx) * 0.08;
+                item.ring.scale.set(pulse, pulse, 1);
+            });
+
+            updateMovement(dt);
+            updateRaycasting();
+            if (isGameStarted) drawMinimap();
+
+            renderer.render(scene, camera);
+        }
+
+        // Arrancar al cargar la ventana
+        window.onload = function () {
+            initScene();
+        };
+    </script>
+</body>
+</html>
